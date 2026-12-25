@@ -1,3 +1,5 @@
+import { validateSeedPasswordValue } from '../src/config/secrets.js';
+
 export type SeedUserRole = 'fan' | 'admin';
 
 export interface SeedUserRecord {
@@ -57,11 +59,21 @@ export function validateSeedAccountsConfig(
   if (!fanEmail) {
     throw new Error('DEMO_FAN_EMAIL must not be empty.');
   }
-  if (!config.adminPassword) {
-    throw new Error('ADMIN_PASSWORD must not be empty.');
+  const adminPasswordError = validateSeedPasswordValue(
+    config.adminPassword,
+    'ADMIN_PASSWORD',
+    12,
+  );
+  if (adminPasswordError) {
+    throw new Error(adminPasswordError);
   }
-  if (!config.fanPassword) {
-    throw new Error('DEMO_FAN_PASSWORD must not be empty.');
+  const fanPasswordError = validateSeedPasswordValue(
+    config.fanPassword,
+    'DEMO_FAN_PASSWORD',
+    8,
+  );
+  if (fanPasswordError) {
+    throw new Error(fanPasswordError);
   }
   if (adminEmail === fanEmail) {
     throw new Error(

@@ -1,14 +1,57 @@
 import { z } from 'zod';
+import { validateJwtSecretValue } from './secrets.js';
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  DIRECT_URL: z.string().min(1).optional(),
-  JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
-  JWT_EXPIRES_IN: z.string().min(1).default('24h'),
-});
+export type TrustProxySetting = false | number;
+
+/**
+ * Safely parses TRUST_PROXY for Express behind reverse proxies such as Railway.
+ * Accepts:
+ * - "false" / "0" -> false (direct local connections)
+ * - positive integer string (e.g. "1") -> trust exactly that many proxy hops
+ * Rejects blanket "true" so clients cannot spoof X-Forwarded-For arbitrarily.
+ */
+export function parseTrustProxy(
+  raw: string | undefined,
+  nodeEnv: 'development' | 'test' | 'production',
+): TrustProxySetting {
+  if (raw === undefined || raw.trim() === '') {
+    return nodeEnv === 'production' ? 1 : false;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'false' || normalized === '0') {
+    return false;
+  }
+  if (/^\d+$/.test(normalized)) {
+    const hops = Number(normalized);
+    if (Number.isInteger(hops) && hops >= 1 && hops <= 5) {
+      return hops;
+    }
+  }
+  throw new Error(
+    'TRUST_PROXY must be "false", "0", or an integer hop count from 1 to 5 (blanket "true" is disallowed).',
+  );
+}
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
+    TRUST_PROXY: z.string().optional(),
+    DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+    DIRECT_URL: z.string().min(1).optional(),
+    JWT_SECRET: z.string().superRefine((value, ctx) => {
+      const error = validateJwtSecretValue(value);
+      if (error) {
+        ctx.addIssue({ code: 'custom', message: error });
+      }
+    }),
+    JWT_EXPIRES_IN: z.string().min(1).default('24h'),
+  })
+  .transform((data) => ({
+    ...data,
+    TRUST_PROXY_SETTING: parseTrustProxy(data.TRUST_PROXY, data.NODE_ENV),
+  }));
 
 export type AppEnv = z.infer<typeof envSchema>;
 

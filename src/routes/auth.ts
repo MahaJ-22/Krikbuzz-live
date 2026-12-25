@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import {
   hashPassword,
@@ -7,6 +7,7 @@ import {
   verifyPassword,
 } from '../lib/auth.js';
 import { DuplicateEmailError, type UserRepository } from '../lib/repositories.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 
 const signupSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email('Must be a valid email address.')),
@@ -26,14 +27,43 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required.').max(128),
 });
 
+export interface AuthRateLimitConfig {
+  signupMax?: number;
+  loginMax?: number;
+  windowMs?: number;
+  now?: () => number;
+}
+
+const DEFAULT_AUTH_WINDOW_MS = 15 * 60 * 1000;
+const DEFAULT_SIGNUP_MAX = 10;
+const DEFAULT_LOGIN_MAX = 10;
+
 export function createAuthRouter(deps: {
   userRepo: UserRepository;
   jwtSecret: string;
   jwtExpiresIn: string;
+  rateLimit?: AuthRateLimitConfig;
 }): Router {
   const router = Router();
+  const windowMs = deps.rateLimit?.windowMs ?? DEFAULT_AUTH_WINDOW_MS;
 
-  router.post('/signup', async (req, res) => {
+  const signupLimiter: RequestHandler = createRateLimiter({
+    keyPrefix: 'auth-signup',
+    windowMs,
+    max: deps.rateLimit?.signupMax ?? DEFAULT_SIGNUP_MAX,
+    now: deps.rateLimit?.now,
+    message: 'Too many signup attempts. Please try again later.',
+  });
+
+  const loginLimiter: RequestHandler = createRateLimiter({
+    keyPrefix: 'auth-login',
+    windowMs,
+    max: deps.rateLimit?.loginMax ?? DEFAULT_LOGIN_MAX,
+    now: deps.rateLimit?.now,
+    message: 'Too many login attempts. Please try again later.',
+  });
+
+  router.post('/signup', signupLimiter, async (req, res) => {
     const parsed = signupSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -74,7 +104,7 @@ export function createAuthRouter(deps: {
     }
   });
 
-  router.post('/login', async (req, res) => {
+  router.post('/login', loginLimiter, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({

@@ -187,4 +187,40 @@ describe('H2: Seed administrator account security', () => {
     expect(await bcrypt.compare('AdminSeedPassword!3', admin.passwordHash)).toBe(true);
     expect(await bcrypt.compare('FanSeedPassword!3', fan.passwordHash)).toBe(true);
   });
+
+  it('rejects placeholder or weak admin and demo fan passwords before touching store', async () => {
+    const store = createInMemorySeedStore();
+
+    await expect(
+      seedConfiguredAccounts(
+        store,
+        {
+          adminEmail: 'admin@example.com',
+          adminPassword: 'replace-with-strong-admin-password',
+          adminName: 'Match Admin',
+          fanEmail: 'fan@example.com',
+          fanPassword: 'FanSeedPassword!3',
+          fanName: 'Demo Fan',
+        },
+        fastHash,
+      ),
+    ).rejects.toThrow(/ADMIN_PASSWORD.*placeholder|weak/i);
+
+    await expect(
+      seedConfiguredAccounts(
+        store,
+        {
+          adminEmail: 'admin@example.com',
+          adminPassword: 'AdminSeedPassword!3',
+          adminName: 'Match Admin',
+          fanEmail: 'fan@example.com',
+          fanPassword: 'replace-with-strong-fan-password',
+          fanName: 'Demo Fan',
+        },
+        fastHash,
+      ),
+    ).rejects.toThrow(/DEMO_FAN_PASSWORD.*placeholder|weak/i);
+
+    expect(store.users).toHaveLength(0);
+  });
 });

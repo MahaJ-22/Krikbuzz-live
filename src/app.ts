@@ -1,9 +1,10 @@
 import cors from 'cors';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
+import type { TrustProxySetting } from './config/env.js';
 import type { MatchRepository, UserRepository } from './lib/repositories.js';
 import { createAuthMiddleware } from './middleware/auth.js';
-import { createAuthRouter } from './routes/auth.js';
+import { createAuthRouter, type AuthRateLimitConfig } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 import { createMatchesRouter } from './routes/matches.js';
 
@@ -13,12 +14,17 @@ export interface AppDependencies {
   jwtSecret: string;
   jwtExpiresIn: string;
   corsOrigin: string;
+  trustProxy?: TrustProxySetting;
+  authRateLimit?: AuthRateLimitConfig;
 }
 
 export function createApp(deps: AppDependencies): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  if (deps.trustProxy !== undefined) {
+    app.set('trust proxy', deps.trustProxy);
+  }
   app.use(helmet());
   app.use(
     cors({
@@ -40,6 +46,7 @@ export function createApp(deps: AppDependencies): Express {
       userRepo: deps.userRepo,
       jwtSecret: deps.jwtSecret,
       jwtExpiresIn: deps.jwtExpiresIn,
+      rateLimit: deps.authRateLimit,
     }),
   );
   app.use(
