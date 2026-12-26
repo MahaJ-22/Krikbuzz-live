@@ -12,16 +12,24 @@ import {
   createDemoSimulatorRunner,
   createPrismaSimulatorService,
 } from './lib/simulator.js';
+import { attachWsHub, type WsHub } from './lib/wsHub.js';
 
 const env = loadEnv();
 const prisma = getPrismaClient();
+const matchRepo = createPrismaMatchRepository(prisma);
+const ballRepo = createPrismaBallRepository(prisma);
 
-const simulatorService = createPrismaSimulatorService(prisma);
+let wsHub: WsHub | undefined;
+const simulatorService = createPrismaSimulatorService(prisma, {
+  onBallCommitted(event) {
+    wsHub?.publishBallCommitted(event);
+  },
+});
 
 const app = createApp({
   userRepo: createPrismaUserRepository(prisma),
-  matchRepo: createPrismaMatchRepository(prisma),
-  ballRepo: createPrismaBallRepository(prisma),
+  matchRepo,
+  ballRepo,
   simulatorService,
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
@@ -30,6 +38,7 @@ const app = createApp({
 });
 
 const server = http.createServer(app);
+wsHub = attachWsHub({ server, matchRepo, ballRepo, path: '/ws' });
 
 const demoSimulator = env.ENABLE_DEMO_SIMULATOR_FLAG
   ? createDemoSimulatorRunner({
@@ -52,6 +61,7 @@ async function shutdown(signal: string) {
   if (demoSimulator) {
     await demoSimulator.stop();
   }
+  await wsHub?.close();
   server.close(async () => {
     await disconnectPrisma();
     process.exit(0);
