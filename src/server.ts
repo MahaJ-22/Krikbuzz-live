@@ -3,6 +3,7 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { disconnectPrisma, getPrismaClient } from './lib/prisma.js';
+import { createPrismaPredictionService } from './lib/predictions.js';
 import {
   createPrismaBallRepository,
   createPrismaMatchRepository,
@@ -31,6 +32,7 @@ const app = createApp({
   matchRepo,
   ballRepo,
   simulatorService,
+  predictionService: createPrismaPredictionService(prisma),
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
   corsOrigin: env.CORS_ORIGIN,

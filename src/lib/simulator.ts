@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { validateDeliveryParticipants, type MatchRosterPlayer } from './ballValidation.js';
+import { scoreUnscoredPredictionsTx } from './predictions.js';
 import {
   applyDelivery,
   computeRunRate,
@@ -63,6 +64,7 @@ export interface CommitBallEvent {
   inningsCompleted: boolean;
   matchCompleted: boolean;
   isFirstBallOfOver: boolean;
+  predictionsScored?: number;
   skipped?: boolean;
 }
 
@@ -284,6 +286,19 @@ export function createPrismaSimulatorService(
             },
           });
 
+          // Atomically score predictions in the same transaction when this over completes.
+          let predictionsScored = 0;
+          if (result.overCompleted && result.completedOverRuns !== null) {
+            predictionsScored = await scoreUnscoredPredictionsTx(tx, {
+              matchId: match.id,
+              loopNumber,
+              innings: result.ball.innings,
+              over: result.ball.over,
+              actualRuns: result.completedOverRuns,
+              scoredAt: timestamp,
+            });
+          }
+
           const event: CommitBallEvent = {
             ball: insertedBall,
             match: {
@@ -299,6 +314,7 @@ export function createPrismaSimulatorService(
             inningsCompleted: result.inningsCompleted,
             matchCompleted: result.matchCompleted,
             isFirstBallOfOver: result.isFirstBallOfOver,
+            predictionsScored,
           };
 
           return event;

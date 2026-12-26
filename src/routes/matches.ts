@@ -1,4 +1,12 @@
 import { Router, type RequestHandler } from 'express';
+import {
+  DuplicatePredictionError,
+  InvalidOverError,
+  MatchNotFoundError,
+  OverLockedError,
+  predictionRequestSchema,
+  type PredictionService,
+} from '../lib/predictions.js';
 import type { BallRepository, MatchRecord, MatchRepository } from '../lib/repositories.js';
 import { computeRunRate, formatOvers } from '../lib/scoring.js';
 import {
@@ -76,6 +84,7 @@ export function createMatchesRouter(deps: {
   matchRepo: MatchRepository;
   ballRepo?: BallRepository;
   simulatorService?: MatchSimulatorService;
+  predictionService?: PredictionService;
   requireAuth: RequestHandler;
   requireAdmin: RequestHandler;
 }): Router {
@@ -115,6 +124,95 @@ export function createMatchesRouter(deps: {
 
     const balls = await deps.ballRepo.findBallsSince(matchId, since);
     res.status(200).json({ balls: balls.map(toBallDto) });
+  });
+
+  // Authenticated prediction submission for the active loop before the over starts.
+  router.post('/:id/predictions', deps.requireAuth, async (req, res) => {
+    if (!deps.predictionService) {
+      res.status(501).json({ error: 'Not Implemented' });
+      return;
+    }
+
+    const rawId = req.params.id;
+    const matchId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!matchId) {
+      res.status(400).json({ error: 'Match ID is required.' });
+      return;
+    }
+
+    const parsed = predictionRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Validation failed.',
+        details: parsed.error.issues.map((issue) => ({
+          field: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+
+    try {
+      const prediction = await deps.predictionService.submitPrediction({
+        matchId,
+        userId: req.user!.id,
+        input: parsed.data,
+      });
+      res.status(201).json({
+        prediction: {
+          id: prediction.id,
+          matchId: prediction.matchId,
+          loopNumber: prediction.loopNumber,
+          userId: prediction.userId,
+          innings: prediction.innings,
+          over: prediction.over,
+          bucket: prediction.bucket,
+          points: prediction.points,
+          scoredAt: prediction.scoredAt ? prediction.scoredAt.toISOString() : null,
+          createdAt: prediction.createdAt.toISOString(),
+        },
+      });
+    } catch (error) {
+      if (error instanceof MatchNotFoundError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      if (error instanceof InvalidOverError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      if (error instanceof DuplicatePredictionError || error instanceof OverLockedError) {
+        res.status(409).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  // Public cumulative leaderboard across simulator loops for a match.
+  router.get('/:id/leaderboard', async (req, res) => {
+    if (!deps.predictionService) {
+      res.status(501).json({ error: 'Not Implemented' });
+      return;
+    }
+
+    const rawId = req.params.id;
+    const matchId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!matchId) {
+      res.status(400).json({ error: 'Match ID is required.' });
+      return;
+    }
+
+    try {
+      const leaderboard = await deps.predictionService.getLeaderboard(matchId);
+      res.status(200).json({ matchId, leaderboard });
+    } catch (error) {
+      if (error instanceof MatchNotFoundError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
   });
 
   // Admin-only endpoint to trigger one persisted delivery deterministically.

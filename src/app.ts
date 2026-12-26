@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
 import type { TrustProxySetting } from './config/env.js';
+import type { PredictionService } from './lib/predictions.js';
 import type { BallRepository, MatchRepository, UserRepository } from './lib/repositories.js';
 import type { MatchSimulatorService } from './lib/simulator.js';
 import { createAuthMiddleware } from './middleware/auth.js';
@@ -14,6 +15,7 @@ export interface AppDependencies {
   matchRepo: MatchRepository;
   ballRepo?: BallRepository;
   simulatorService?: MatchSimulatorService;
+  predictionService?: PredictionService;
   jwtSecret: string;
   jwtExpiresIn: string;
   corsOrigin: string;
@@ -58,6 +60,7 @@ export function createApp(deps: AppDependencies): Express {
       matchRepo: deps.matchRepo,
       ballRepo: deps.ballRepo,
       simulatorService: deps.simulatorService,
+      predictionService: deps.predictionService,
       requireAuth,
       requireAdmin: requireRole('admin'),
     }),
