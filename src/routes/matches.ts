@@ -1,4 +1,9 @@
 import { Router, type RequestHandler } from 'express';
+import {
+  AskMatchNotFoundError,
+  askRequestSchema,
+  type AskMatchService,
+} from '../lib/aiMatch.js';
 import { ModerationUnavailableError } from '../lib/aiModeration.js';
 import {
   ChatMatchNotFoundError,
@@ -100,6 +105,7 @@ export function createMatchesRouter(deps: {
   simulatorService?: MatchSimulatorService;
   predictionService?: PredictionService;
   chatService?: ChatService;
+  askService?: AskMatchService;
   chatRateLimit?: ChatRateLimitConfig;
   requireAuth: RequestHandler;
   requireAdmin: RequestHandler;
@@ -289,6 +295,47 @@ export function createMatchesRouter(deps: {
       }
       if (error instanceof ModerationUnavailableError) {
         res.status(503).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  // Authenticated Ask the Match Q&A grounded strictly in persisted match data.
+  router.post('/:id/ask', deps.requireAuth, async (req, res) => {
+    if (!deps.askService) {
+      res.status(501).json({ error: 'Not Implemented' });
+      return;
+    }
+
+    const rawId = req.params.id;
+    const matchId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!matchId) {
+      res.status(400).json({ error: 'Match ID is required.' });
+      return;
+    }
+
+    const parsed = askRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Validation failed.',
+        details: parsed.error.issues.map((issue) => ({
+          field: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+
+    try {
+      const answer = await deps.askService.answerQuestion({
+        matchId,
+        question: parsed.data.question,
+      });
+      res.status(200).json({ answer });
+    } catch (error) {
+      if (error instanceof AskMatchNotFoundError) {
+        res.status(404).json({ error: error.message });
         return;
       }
       throw error;

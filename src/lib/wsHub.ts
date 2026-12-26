@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { CommentaryUpdateEvent } from './aiMatch.js';
 import type { PublicChatMessage } from './chat.js';
 import type { BallRepository, MatchRepository } from './repositories.js';
 import type { CommitBallEvent, PersistedBallRecord } from './simulator.js';
@@ -68,6 +69,7 @@ interface ClientState {
 export interface WsHub {
   publishBallCommitted(event: CommitBallEvent): void;
   publishChatMessage(message: PublicChatMessage): void;
+  publishCommentaryUpdate(update: CommentaryUpdateEvent): void;
   getClientCount(matchId?: string): number;
   close(): Promise<void>;
 }
@@ -389,6 +391,16 @@ export function attachWsHub(params: {
         },
       });
       broadcastMessage(message.matchId, { raw });
+    },
+    publishCommentaryUpdate(update) {
+      const raw = JSON.stringify({
+        type: 'commentary',
+        matchId: update.matchId,
+        ballId: update.ballId,
+        seq: update.seq,
+        commentary: update.commentary,
+      });
+      broadcastMessage(update.matchId, { raw });
     },
     getClientCount(matchId) {
       if (matchId) {

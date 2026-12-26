@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
 import type { TrustProxySetting } from './config/env.js';
+import type { AskMatchService } from './lib/aiMatch.js';
 import type { ChatService } from './lib/chat.js';
 import type { PredictionService } from './lib/predictions.js';
 import type { BallRepository, MatchRepository, UserRepository } from './lib/repositories.js';
@@ -18,6 +19,7 @@ export interface AppDependencies {
   simulatorService?: MatchSimulatorService;
   predictionService?: PredictionService;
   chatService?: ChatService;
+  askService?: AskMatchService;
   chatRateLimit?: ChatRateLimitConfig;
   jwtSecret: string;
   jwtExpiresIn: string;
@@ -65,6 +67,7 @@ export function createApp(deps: AppDependencies): Express {
       simulatorService: deps.simulatorService,
       predictionService: deps.predictionService,
       chatService: deps.chatService,
+      askService: deps.askService,
       chatRateLimit: deps.chatRateLimit,
       requireAuth,
       requireAdmin: requireRole('admin'),

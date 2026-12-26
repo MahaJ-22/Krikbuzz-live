@@ -3,6 +3,7 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { disconnectPrisma, getPrismaClient } from './lib/prisma.js';
+import { createAskMatchService, createCommentaryWorker } from './lib/aiMatch.js';
 import { createGeminiModerationService } from './lib/aiModeration.js';
 import { createPrismaChatService } from './lib/chat.js';
 import { createPrismaPredictionService } from './lib/predictions.js';
@@ -23,9 +24,19 @@ const matchRepo = createPrismaMatchRepository(prisma);
 const ballRepo = createPrismaBallRepository(prisma);
 
 let wsHub: WsHub | undefined;
+const commentaryWorker = createCommentaryWorker({
+  prisma,
+  apiKey: env.GEMINI_API_KEY,
+  model: env.GEMINI_MODEL,
+  onCommentaryReady(update) {
+    wsHub?.publishCommentaryUpdate(update);
+  },
+});
+
 const simulatorService = createPrismaSimulatorService(prisma, {
   onBallCommitted(event) {
     wsHub?.publishBallCommitted(event);
+    commentaryWorker.enqueue(event); // Async, strictly after WS ball broadcast.
   },
 });
 
@@ -43,6 +54,12 @@ const chatService = createPrismaChatService({
   },
 });
 
+const askService = createAskMatchService({
+  prisma,
+  apiKey: env.GEMINI_API_KEY,
+  model: env.GEMINI_MODEL,
+});
+
 const app = createApp({
   userRepo: createPrismaUserRepository(prisma),
   matchRepo,
@@ -50,6 +67,7 @@ const app = createApp({
   simulatorService,
   predictionService: createPrismaPredictionService(prisma),
   chatService,
+  askService,
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
   corsOrigin: env.CORS_ORIGIN,
