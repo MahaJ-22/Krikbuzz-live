@@ -3,6 +3,8 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { disconnectPrisma, getPrismaClient } from './lib/prisma.js';
+import { createGeminiModerationService } from './lib/aiModeration.js';
+import { createPrismaChatService } from './lib/chat.js';
 import { createPrismaPredictionService } from './lib/predictions.js';
 import {
   createPrismaBallRepository,
@@ -27,12 +29,27 @@ const simulatorService = createPrismaSimulatorService(prisma, {
   },
 });
 
+const moderationService = createGeminiModerationService({
+  apiKey: env.GEMINI_API_KEY,
+  model: env.GEMINI_MODEL,
+  failurePolicy: env.MODERATION_FAILURE_POLICY,
+});
+
+const chatService = createPrismaChatService({
+  prisma,
+  moderationService,
+  onChatCommitted(message) {
+    wsHub?.publishChatMessage(message);
+  },
+});
+
 const app = createApp({
   userRepo: createPrismaUserRepository(prisma),
   matchRepo,
   ballRepo,
   simulatorService,
   predictionService: createPrismaPredictionService(prisma),
+  chatService,
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
   corsOrigin: env.CORS_ORIGIN,

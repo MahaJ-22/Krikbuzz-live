@@ -1,4 +1,11 @@
 import { Router, type RequestHandler } from 'express';
+import { ModerationUnavailableError } from '../lib/aiModeration.js';
+import {
+  ChatMatchNotFoundError,
+  chatRequestSchema,
+  ModerationBlockedError,
+  type ChatService,
+} from '../lib/chat.js';
 import {
   DuplicatePredictionError,
   InvalidOverError,
@@ -14,6 +21,7 @@ import {
   type MatchSimulatorService,
   type PersistedBallRecord,
 } from '../lib/simulator.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 
 function toMatchSummary(match: MatchRecord) {
   return {
@@ -80,15 +88,31 @@ function parseSinceParam(raw: unknown): number | null {
   return value;
 }
 
+export interface ChatRateLimitConfig {
+  max?: number;
+  windowMs?: number;
+  now?: () => number;
+}
+
 export function createMatchesRouter(deps: {
   matchRepo: MatchRepository;
   ballRepo?: BallRepository;
   simulatorService?: MatchSimulatorService;
   predictionService?: PredictionService;
+  chatService?: ChatService;
+  chatRateLimit?: ChatRateLimitConfig;
   requireAuth: RequestHandler;
   requireAdmin: RequestHandler;
 }): Router {
   const router = Router();
+  const chatLimiter = createRateLimiter({
+    keyPrefix: 'match-chat',
+    windowMs: deps.chatRateLimit?.windowMs ?? 10_000,
+    max: deps.chatRateLimit?.max ?? 5,
+    now: deps.chatRateLimit?.now,
+    keyGenerator: (req) => req.user?.id ?? req.ip ?? 'unknown',
+    message: 'Rate limit exceeded: maximum 5 chat messages per 10 seconds.',
+  });
 
   // Public read endpoint so spectators can browse live matches before signing in.
   router.get('/', async (_req, res) => {
@@ -209,6 +233,62 @@ export function createMatchesRouter(deps: {
     } catch (error) {
       if (error instanceof MatchNotFoundError) {
         res.status(404).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  // Authenticated match-scoped fan chat with rolling 5/10s rate limit and AI moderation.
+  router.post('/:id/chat', deps.requireAuth, chatLimiter, async (req, res) => {
+    if (!deps.chatService) {
+      res.status(501).json({ error: 'Not Implemented' });
+      return;
+    }
+
+    const rawId = req.params.id;
+    const matchId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!matchId) {
+      res.status(400).json({ error: 'Match ID is required.' });
+      return;
+    }
+
+    const parsed = chatRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Validation failed.',
+        details: parsed.error.issues.map((issue) => ({
+          field: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+
+    try {
+      const message = await deps.chatService.postMessage({
+        matchId,
+        userId: req.user!.id,
+        userName: req.user!.name,
+        text: parsed.data.text,
+      });
+      res.status(201).json({
+        message: {
+          ...message,
+          createdAt: message.createdAt.toISOString(),
+        },
+      });
+    } catch (error) {
+      if (error instanceof ChatMatchNotFoundError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      if (error instanceof ModerationBlockedError) {
+        res.status(422).json({ error: error.message });
+        return;
+      }
+      if (error instanceof ModerationUnavailableError) {
+        res.status(503).json({ error: error.message });
         return;
       }
       throw error;

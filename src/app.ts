@@ -2,13 +2,14 @@ import cors from 'cors';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
 import type { TrustProxySetting } from './config/env.js';
+import type { ChatService } from './lib/chat.js';
 import type { PredictionService } from './lib/predictions.js';
 import type { BallRepository, MatchRepository, UserRepository } from './lib/repositories.js';
 import type { MatchSimulatorService } from './lib/simulator.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createAuthRouter, type AuthRateLimitConfig } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
-import { createMatchesRouter } from './routes/matches.js';
+import { createMatchesRouter, type ChatRateLimitConfig } from './routes/matches.js';
 
 export interface AppDependencies {
   userRepo: UserRepository;
@@ -16,6 +17,8 @@ export interface AppDependencies {
   ballRepo?: BallRepository;
   simulatorService?: MatchSimulatorService;
   predictionService?: PredictionService;
+  chatService?: ChatService;
+  chatRateLimit?: ChatRateLimitConfig;
   jwtSecret: string;
   jwtExpiresIn: string;
   corsOrigin: string;
@@ -61,6 +64,8 @@ export function createApp(deps: AppDependencies): Express {
       ballRepo: deps.ballRepo,
       simulatorService: deps.simulatorService,
       predictionService: deps.predictionService,
+      chatService: deps.chatService,
+      chatRateLimit: deps.chatRateLimit,
       requireAuth,
       requireAdmin: requireRole('admin'),
     }),

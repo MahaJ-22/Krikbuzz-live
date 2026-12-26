@@ -49,6 +49,9 @@ const envSchema = z
     JWT_EXPIRES_IN: z.string().min(1).default('24h'),
     ENABLE_DEMO_SIMULATOR: z.string().optional(),
     DEMO_SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(3000).default(2500),
+    GEMINI_API_KEY: z.string().optional(),
+    GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+    MODERATION_FAILURE_POLICY: z.enum(['fallback_local', 'fail_closed']).default('fallback_local'),
   })
   .transform((data) => {
     const rawEnable = data.ENABLE_DEMO_SIMULATOR?.trim().toLowerCase();
