@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { UserRecord, UserRole } from './auth.js';
+import type { PersistedBallRecord } from './simulator.js';
 
 export interface CreateUserInput {
   email: string;
@@ -48,6 +49,10 @@ export interface MatchRecord {
 export interface MatchRepository {
   listMatches(): Promise<MatchRecord[]>;
   findMatchById(id: string): Promise<MatchRecord | null>;
+}
+
+export interface BallRepository {
+  findBallsSince(matchId: string, sinceSeq: number, limit?: number): Promise<PersistedBallRecord[]>;
 }
 
 export class DuplicateEmailError extends Error {
@@ -146,6 +151,43 @@ export function createPrismaMatchRepository(prisma: PrismaClient): MatchReposito
       return prisma.match.findUnique({
         where: { id },
         select: selectMatch,
+      });
+    },
+  };
+}
+
+export function createPrismaBallRepository(prisma: PrismaClient): BallRepository {
+  return {
+    findBallsSince(matchId, sinceSeq, limit = 500) {
+      return prisma.ball.findMany({
+        where: {
+          matchId,
+          seq: { gt: sinceSeq },
+        },
+        orderBy: { seq: 'asc' },
+        take: limit,
+        select: {
+          id: true,
+          matchId: true,
+          seq: true,
+          loopNumber: true,
+          innings: true,
+          over: true,
+          ballInOver: true,
+          legal: true,
+          runsBat: true,
+          extrasType: true,
+          extrasRuns: true,
+          totalRuns: true,
+          wicket: true,
+          wicketType: true,
+          dismissedPlayerId: true,
+          strikerId: true,
+          nonStrikerId: true,
+          bowlerId: true,
+          commentary: true,
+          timestamp: true,
+        },
       });
     },
   };

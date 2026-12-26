@@ -47,11 +47,21 @@ const envSchema = z
       }
     }),
     JWT_EXPIRES_IN: z.string().min(1).default('24h'),
+    ENABLE_DEMO_SIMULATOR: z.string().optional(),
+    DEMO_SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(3000).default(2500),
   })
-  .transform((data) => ({
-    ...data,
-    TRUST_PROXY_SETTING: parseTrustProxy(data.TRUST_PROXY, data.NODE_ENV),
-  }));
+  .transform((data) => {
+    const rawEnable = data.ENABLE_DEMO_SIMULATOR?.trim().toLowerCase();
+    const enableDemoSimulator =
+      rawEnable === undefined || rawEnable === ''
+        ? data.NODE_ENV !== 'test'
+        : rawEnable === 'true' || rawEnable === '1';
+    return {
+      ...data,
+      TRUST_PROXY_SETTING: parseTrustProxy(data.TRUST_PROXY, data.NODE_ENV),
+      ENABLE_DEMO_SIMULATOR_FLAG: enableDemoSimulator,
+    };
+  });
 
 export type AppEnv = z.infer<typeof envSchema>;
 

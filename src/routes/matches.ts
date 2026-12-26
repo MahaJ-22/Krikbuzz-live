@@ -1,18 +1,11 @@
 import { Router, type RequestHandler } from 'express';
-import type { MatchRecord, MatchRepository } from '../lib/repositories.js';
-
-function formatOvers(legalBalls: number): string {
-  const completedOvers = Math.floor(legalBalls / 6);
-  const ballsInCurrentOver = legalBalls % 6;
-  return `${completedOvers}.${ballsInCurrentOver}`;
-}
-
-function computeRunRate(runs: number, legalBalls: number): number {
-  if (legalBalls <= 0) {
-    return 0;
-  }
-  return Number(((runs * 6) / legalBalls).toFixed(2));
-}
+import type { BallRepository, MatchRecord, MatchRepository } from '../lib/repositories.js';
+import { computeRunRate, formatOvers } from '../lib/scoring.js';
+import {
+  SimulatorMatchNotFoundError,
+  type MatchSimulatorService,
+  type PersistedBallRecord,
+} from '../lib/simulator.js';
 
 function toMatchSummary(match: MatchRecord) {
   return {
@@ -40,8 +33,49 @@ function toMatchSummary(match: MatchRecord) {
   };
 }
 
+function toBallDto(ball: PersistedBallRecord) {
+  return {
+    id: ball.id,
+    matchId: ball.matchId,
+    seq: ball.seq,
+    loopNumber: ball.loopNumber,
+    innings: ball.innings,
+    over: ball.over,
+    ballInOver: ball.ballInOver,
+    legal: ball.legal,
+    runsBat: ball.runsBat,
+    extrasType: ball.extrasType,
+    extrasRuns: ball.extrasRuns,
+    totalRuns: ball.totalRuns,
+    wicket: ball.wicket,
+    wicketType: ball.wicketType,
+    dismissedPlayerId: ball.dismissedPlayerId,
+    strikerId: ball.strikerId,
+    nonStrikerId: ball.nonStrikerId,
+    bowlerId: ball.bowlerId,
+    commentary: ball.commentary,
+    timestamp: ball.timestamp.toISOString(),
+  };
+}
+
+function parseSinceParam(raw: unknown): number | null {
+  if (raw === undefined || raw === '') {
+    return 0;
+  }
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) {
+    return null;
+  }
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 0) {
+    return null;
+  }
+  return value;
+}
+
 export function createMatchesRouter(deps: {
   matchRepo: MatchRepository;
+  ballRepo?: BallRepository;
+  simulatorService?: MatchSimulatorService;
   requireAuth: RequestHandler;
   requireAdmin: RequestHandler;
 }): Router {
@@ -53,15 +87,80 @@ export function createMatchesRouter(deps: {
     res.status(200).json({ matches: matches.map(toMatchSummary) });
   });
 
-  // Admin-only endpoint; simulator engine is scheduled for Milestone 2.
-  router.post('/:id/simulate', deps.requireAuth, deps.requireAdmin, (req, res) => {
+  // Public read endpoint: returns balls strictly with seq > since in ascending order.
+  router.get('/:id/balls', async (req, res) => {
+    if (!deps.ballRepo) {
+      res.status(501).json({ error: 'Not Implemented' });
+      return;
+    }
+
     const rawId = req.params.id;
     const matchId = Array.isArray(rawId) ? rawId[0] : rawId;
-    res.status(501).json({
-      error: 'Not Implemented',
-      message: 'Match simulator control will be implemented in Milestone 2.',
-      matchId,
-    });
+    if (!matchId) {
+      res.status(400).json({ error: 'Match ID is required.' });
+      return;
+    }
+
+    const since = parseSinceParam(req.query.since);
+    if (since === null) {
+      res.status(400).json({ error: 'Query parameter "since" must be a non-negative integer.' });
+      return;
+    }
+
+    const match = await deps.matchRepo.findMatchById(matchId);
+    if (!match) {
+      res.status(404).json({ error: 'Match not found.' });
+      return;
+    }
+
+    const balls = await deps.ballRepo.findBallsSince(matchId, since);
+    res.status(200).json({ balls: balls.map(toBallDto) });
+  });
+
+  // Admin-only endpoint to trigger one persisted delivery deterministically.
+  router.post('/:id/simulate', deps.requireAuth, deps.requireAdmin, async (req, res) => {
+    const rawId = req.params.id;
+    const matchId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!matchId) {
+      res.status(400).json({ error: 'Match ID is required.' });
+      return;
+    }
+
+    if (!deps.simulatorService) {
+      res.status(501).json({
+        error: 'Not Implemented',
+        message: 'Match simulator service is not configured.',
+        matchId,
+      });
+      return;
+    }
+
+    try {
+      const event = await deps.simulatorService.simulateNextDelivery({
+        matchId,
+        mode: 'manual',
+      });
+      if (!event) {
+        res.status(409).json({ error: 'Simulator tick skipped.' });
+        return;
+      }
+      res.status(200).json({
+        ball: toBallDto(event.ball),
+        match: {
+          ...event.match,
+          updatedAt: event.match.updatedAt.toISOString(),
+        },
+        overCompleted: event.overCompleted,
+        inningsCompleted: event.inningsCompleted,
+        matchCompleted: event.matchCompleted,
+      });
+    } catch (error) {
+      if (error instanceof SimulatorMatchNotFoundError) {
+        res.status(404).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
   });
 
   return router;

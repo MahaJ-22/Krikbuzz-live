@@ -3,14 +3,26 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { disconnectPrisma, getPrismaClient } from './lib/prisma.js';
-import { createPrismaMatchRepository, createPrismaUserRepository } from './lib/repositories.js';
+import {
+  createPrismaBallRepository,
+  createPrismaMatchRepository,
+  createPrismaUserRepository,
+} from './lib/repositories.js';
+import {
+  createDemoSimulatorRunner,
+  createPrismaSimulatorService,
+} from './lib/simulator.js';
 
 const env = loadEnv();
 const prisma = getPrismaClient();
 
+const simulatorService = createPrismaSimulatorService(prisma);
+
 const app = createApp({
   userRepo: createPrismaUserRepository(prisma),
   matchRepo: createPrismaMatchRepository(prisma),
+  ballRepo: createPrismaBallRepository(prisma),
+  simulatorService,
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
   corsOrigin: env.CORS_ORIGIN,
@@ -19,12 +31,27 @@ const app = createApp({
 
 const server = http.createServer(app);
 
+const demoSimulator = env.ENABLE_DEMO_SIMULATOR_FLAG
+  ? createDemoSimulatorRunner({
+      matchId: 'demo',
+      intervalMs: env.DEMO_SIMULATOR_INTERVAL_MS,
+      service: simulatorService,
+    })
+  : null;
+
 server.listen(env.PORT, () => {
   console.log(`Krikbuzz Live API listening on port ${env.PORT} (${env.NODE_ENV})`);
+  if (demoSimulator) {
+    demoSimulator.start();
+    console.log(`Demo simulator started (interval: ${env.DEMO_SIMULATOR_INTERVAL_MS}ms).`);
+  }
 });
 
 async function shutdown(signal: string) {
   console.log(`Received ${signal}, shutting down gracefully...`);
+  if (demoSimulator) {
+    await demoSimulator.stop();
+  }
   server.close(async () => {
     await disconnectPrisma();
     process.exit(0);

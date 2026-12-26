@@ -2,7 +2,8 @@ import cors from 'cors';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
 import type { TrustProxySetting } from './config/env.js';
-import type { MatchRepository, UserRepository } from './lib/repositories.js';
+import type { BallRepository, MatchRepository, UserRepository } from './lib/repositories.js';
+import type { MatchSimulatorService } from './lib/simulator.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createAuthRouter, type AuthRateLimitConfig } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
@@ -11,6 +12,8 @@ import { createMatchesRouter } from './routes/matches.js';
 export interface AppDependencies {
   userRepo: UserRepository;
   matchRepo: MatchRepository;
+  ballRepo?: BallRepository;
+  simulatorService?: MatchSimulatorService;
   jwtSecret: string;
   jwtExpiresIn: string;
   corsOrigin: string;
@@ -53,6 +56,8 @@ export function createApp(deps: AppDependencies): Express {
     '/api/matches',
     createMatchesRouter({
       matchRepo: deps.matchRepo,
+      ballRepo: deps.ballRepo,
+      simulatorService: deps.simulatorService,
       requireAuth,
       requireAdmin: requireRole('admin'),
     }),
