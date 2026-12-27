@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
@@ -73,6 +75,20 @@ export function createApp(deps: AppDependencies): Express {
       requireAdmin: requireRole('admin'),
     }),
   );
+
+  // Serve the built React app (web/dist) from the same service.
+  const webDist = fileURLToPath(new URL('../web/dist', import.meta.url));
+  if (existsSync(webDist)) {
+    app.use(express.static(webDist));
+    app.use((req, res, next) => {
+      const isReserved = /^\/(api|ws|assets)(\/|$)/i.test(req.path);
+      if (req.method !== 'GET' || isReserved || !req.accepts('html')) {
+        next();
+        return;
+      }
+      res.sendFile('index.html', { root: webDist });
+    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found.' });

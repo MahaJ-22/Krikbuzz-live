@@ -85,7 +85,7 @@ const demoSimulator = env.ENABLE_DEMO_SIMULATOR_FLAG
     })
   : null;
 
-server.listen(env.PORT, () => {
+server.listen(env.PORT, '0.0.0.0', () => {
   console.log(`Krikbuzz Live API listening on port ${env.PORT} (${env.NODE_ENV})`);
   if (demoSimulator) {
     demoSimulator.start();
