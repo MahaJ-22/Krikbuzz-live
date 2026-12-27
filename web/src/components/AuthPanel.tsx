@@ -4,11 +4,12 @@ import type { PublicUser } from '../types';
 
 interface AuthPanelProps {
   user: PublicUser | null;
+  returnLabel?: string | null;
   onAuthenticated: (token: string, user: PublicUser) => void;
   onLogout: () => void;
 }
 
-export function AuthPanel({ user, onAuthenticated, onLogout }: AuthPanelProps) {
+export function AuthPanel({ user, returnLabel, onAuthenticated, onLogout }: AuthPanelProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -59,6 +60,11 @@ export function AuthPanel({ user, onAuthenticated, onLogout }: AuthPanelProps) {
 
   return (
     <section aria-label="Sign in or sign up" className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
+      {returnLabel && (
+        <p className="mb-3 rounded-xl border border-emerald-800/70 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-200">
+          Sign in to return to <span className="font-semibold">{returnLabel}</span>. Your draft is saved.
+        </p>
+      )}
       <div className="mb-4 flex gap-2" role="tablist" aria-label="Auth mode">
         <button
           type="button"

@@ -41,7 +41,7 @@ export function BallFeedPanel({ balls, loading }: { balls: BallDto[]; loading: b
           Waiting for the first delivery to be bowled...
         </p>
       ) : (
-        <ul className="max-h-96 space-y-2 overflow-y-auto pr-1">
+        <ul className="panel-scroll max-h-96 space-y-2 overflow-y-auto pr-1">
           {ordered.map((ball) => {
             const badge = formatBallBadge(ball);
             return (

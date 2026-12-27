@@ -1,4 +1,12 @@
-import { useRef, useState, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import type { MatchSummary, WsConnectionState } from '../types';
 
 export type StadiumHotspot =
@@ -13,25 +21,36 @@ export type StadiumHotspot =
   | 'ask'
   | 'account';
 
+export interface DisplayScore {
+  runs: number;
+  wickets: number;
+  overs: string;
+  runRate: number;
+  legalBalls: number;
+  currentInnings: number;
+  targetRuns: number | null;
+  runsRequired: number | null;
+  ballsRemaining: number | null;
+  requiredRunRate: number | null;
+  battingTeamName: string;
+  bowlingTeamName: string;
+  battingColor: string;
+  fieldingColor: string;
+  loopCount: number;
+}
+
 interface StadiumSceneProps {
   match: MatchSummary | null;
-  displayScore: {
-    runs: number;
-    wickets: number;
-    overs: string;
-    runRate: number;
-    currentInnings: number;
-    targetRuns: number | null;
-    battingTeamName: string;
-    battingColor: string;
-    fieldingColor: string;
-    loopCount: number;
-  } | null;
+  displayScore: DisplayScore | null;
   matches: MatchSummary[];
   onSelectMatch: (id: string) => void;
   connectionState: WsConnectionState;
   retryCount: number;
   lastBallBadge: string | null;
+  panelOpen: boolean;
+  activeHotspot: StadiumHotspot | null;
+  exploreMode: boolean;
+  onToggleExplore: () => void;
   onOpenHotspot: (hotspot: StadiumHotspot) => void;
   children?: ReactNode;
 }
@@ -77,16 +96,43 @@ export const FIELD_ANCHORS = {
   ],
 } as const;
 
+const ASPECT_RATIO = 16 / 9;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 2.4;
+
+function clampPanPx(
+  nextX: number,
+  nextY: number,
+  zoom: number,
+  viewportW: number,
+  viewportH: number,
+): { x: number; y: number } {
+  const baseW = Math.max(viewportW, viewportH * ASPECT_RATIO);
+  const baseH = Math.max(viewportH, viewportW / ASPECT_RATIO);
+  const maxX = Math.max(0, (baseW * zoom - viewportW) / 2);
+  const maxY = Math.max(0, (baseH * zoom - viewportH) / 2);
+  return {
+    x: Math.min(maxX, Math.max(-maxX, nextX)),
+    y: Math.min(maxY, Math.max(-maxY, nextY)),
+  };
+}
+
 function FigureMarker({
   x,
   y,
   jerseyColor,
   pantsColor = '#f8fafc',
   helmetColor,
+  trimColor = '#fbbf24',
   scale = 1,
   bat = false,
   crouched = false,
+  isUmpire = false,
+  keeper = false,
+  isBatting = false,
   label,
+  exploreMode = false,
+  isActive = false,
   onClick,
 }: {
   x: number;
@@ -94,85 +140,207 @@ function FigureMarker({
   jerseyColor: string;
   pantsColor?: string;
   helmetColor?: string;
+  trimColor?: string;
   scale?: number;
   bat?: boolean;
   crouched?: boolean;
+  isUmpire?: boolean;
+  keeper?: boolean;
+  isBatting?: boolean;
   label?: string;
+  exploreMode?: boolean;
+  isActive?: boolean;
   onClick?: () => void;
 }) {
   const interactive = Boolean(onClick);
+  const showPads = isBatting || keeper;
   const content = (
     <svg
-      viewBox="0 0 28 42"
-      className="h-full w-full overflow-visible drop-shadow-[0_2px_2px_rgba(0,0,0,0.48)]"
+      viewBox="0 0 36 56"
+      className="h-full w-full overflow-visible"
       aria-hidden="true"
     >
-      <ellipse cx="14" cy="39.2" rx="7.2" ry="2.2" fill="rgba(0,0,0,0.32)" />
-      {/* Legs */}
-      <line
-        x1="11.5"
-        y1={crouched ? 27 : 24}
-        x2="10"
-        y2="37.6"
+      {/* Angled daylight ground shadow */}
+      <ellipse cx="19" cy="51.5" rx="9.5" ry="2.8" fill="rgba(10,20,12,0.34)" />
+      <ellipse cx="18" cy="51.2" rx="6.2" ry="1.9" fill="rgba(10,20,12,0.28)" />
+
+      {/* Boots */}
+      <ellipse cx="13.8" cy="50.2" rx="2.6" ry="1.4" fill="#1e293b" />
+      <ellipse cx="22.2" cy="50.2" rx="2.6" ry="1.4" fill="#1e293b" />
+
+      {/* Legs & optional batting/keeper pads */}
+      <path
+        d={crouched ? 'M14.5 34 L12.5 41.5 L13.8 49.5' : 'M15.2 31 L14.2 49.5'}
         stroke={pantsColor}
+        strokeWidth={showPads ? 5.6 : 4.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+      <path
+        d={crouched ? 'M21.5 34 L23.5 41.5 L22.2 49.5' : 'M20.8 31 L21.8 49.5'}
+        stroke={pantsColor}
+        strokeWidth={showPads ? 5.6 : 4.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+      {showPads && (
+        <>
+          <rect
+            x={crouched ? 10.2 : 11.7}
+            y={crouched ? 37.5 : 36.2}
+            width="4.6"
+            height="12"
+            rx="1.8"
+            fill="#f8fafc"
+            stroke="#cbd5e1"
+            strokeWidth="0.6"
+          />
+          <rect
+            x={crouched ? 21.2 : 19.7}
+            y={crouched ? 37.5 : 36.2}
+            width="4.6"
+            height="12"
+            rx="1.8"
+            fill="#f8fafc"
+            stroke="#cbd5e1"
+            strokeWidth="0.6"
+          />
+        </>
+      )}
+
+      {/* Arms / Sleeves */}
+      <path
+        d={
+          crouched
+            ? 'M11.5 22.5 L8.2 30.5 L12.5 34'
+            : bat
+              ? 'M12 19 L9.8 27 L15 29.5'
+              : 'M12 19 L8.8 29.5'
+        }
+        stroke={jerseyColor}
         strokeWidth="3.6"
         strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
       />
-      <line
-        x1="16.5"
-        y1={crouched ? 27 : 24}
-        x2="18"
-        y2="37.6"
-        stroke={pantsColor}
+      <path
+        d={
+          crouched
+            ? 'M24.5 22.5 L27.8 30.5 L23.5 34'
+            : bat
+              ? 'M24 19 L26.2 26.5 L22.5 29.5'
+              : 'M24 19 L27.2 29.5'
+        }
+        stroke={jerseyColor}
         strokeWidth="3.6"
         strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
       />
-      {/* Torso */}
-      <rect
-        x="8.8"
-        y={crouched ? 15 : 12}
-        width="10.4"
-        height={crouched ? 12.2 : 14}
-        rx="4"
+
+      {/* Torso with team uniform shading & stripe */}
+      <path
+        d={
+          crouched
+            ? 'M11.2 19 Q18 16.5 24.8 19 L24.2 34.5 Q18 36 11.8 34.5 Z'
+            : 'M11.2 16 Q18 14 24.8 16 L24.0 32.5 Q18 33.8 12.0 32.5 Z'
+        }
         fill={jerseyColor}
-        stroke="rgba(255,255,255,0.28)"
-        strokeWidth="0.8"
+        stroke="rgba(15,23,42,0.3)"
+        strokeWidth="0.7"
       />
-      {/* Head / Helmet */}
+      {/* Subtle jersey trim */}
+      <path
+        d={crouched ? 'M14 20 L18 23.5 L22 20' : 'M14 16.5 L18 20.5 L22 16.5'}
+        stroke={isUmpire ? '#e2e8f0' : trimColor}
+        strokeWidth="1.2"
+        fill="none"
+        strokeLinecap="round"
+      />
+
+      {/* Hands / Keeper gloves */}
+      {keeper ? (
+        <>
+          <circle cx="12.6" cy="34.2" r="2.1" fill="#f8fafc" stroke="#475569" strokeWidth="0.6" />
+          <circle cx="23.4" cy="34.2" r="2.1" fill="#f8fafc" stroke="#475569" strokeWidth="0.6" />
+        </>
+      ) : !bat ? (
+        <>
+          <circle cx="8.8" cy="30.2" r="1.4" fill="#d6a57c" />
+          <circle cx="27.2" cy="30.2" r="1.4" fill="#d6a57c" />
+        </>
+      ) : null}
+
+      {/* Head / Helmet / Umpire sun hat */}
       <circle
-        cx="14"
-        cy={crouched ? 11.4 : 8}
-        r="4.1"
+        cx="18"
+        cy={crouched ? 13.8 : 10.6}
+        r="4.7"
         fill={helmetColor ?? '#d6a57c'}
-        stroke="rgba(0,0,0,0.18)"
+        stroke="rgba(15,23,42,0.22)"
         strokeWidth="0.6"
       />
-      {bat && (
-        <line
-          x1="19"
-          y1="20"
-          x2="24"
-          y2="35.5"
-          stroke="#d4a359"
-          strokeWidth="3.1"
-          strokeLinecap="round"
+      {isUmpire ? (
+        <ellipse
+          cx="18"
+          cy={crouched ? 11.4 : 8.2}
+          rx="7.4"
+          ry="2"
+          fill="#f8fafc"
+          stroke="#cbd5e1"
+          strokeWidth="0.7"
         />
+      ) : showPads && helmetColor ? (
+        <path
+          d={`M14 ${crouched ? 14.5 : 11.2} Q18 ${crouched ? 16.8 : 13.5} 22 ${crouched ? 14.5 : 11.2}`}
+          stroke="#475569"
+          strokeWidth="1.1"
+          fill="none"
+        />
+      ) : null}
+
+      {/* Cricket bat */}
+      {bat && (
+        <g>
+          <line
+            x1="21.5"
+            y1="27.5"
+            x2="24.2"
+            y2="34.5"
+            stroke="#1e293b"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+          <rect
+            x="23.2"
+            y="33.8"
+            width="4.2"
+            height="14.2"
+            rx="1"
+            transform="rotate(-14 25.3 40.9)"
+            fill="#d9a65d"
+            stroke="#784f24"
+            strokeWidth="0.6"
+          />
+        </g>
       )}
     </svg>
   );
 
-  // Percentage width/height scales naturally with the 16:9 stadium canvas
-  const style = {
+  // Increased ~25% over original (1.85x4.95 -> 2.35x6.2) for better realism & readability.
+  const figureStyle = {
     left: `${x}%`,
     top: `${y}%`,
-    width: `${1.85 * scale}%`,
-    height: `${4.95 * scale}%`,
+    width: `${2.35 * scale}%`,
+    height: `${6.2 * scale}%`,
     transform: 'translate(-50%, -90%)',
   };
 
   if (!interactive) {
     return (
-      <div className="pointer-events-none absolute" style={style} title={label}>
+      <div className="pointer-events-none absolute" style={figureStyle} title={label}>
         {content}
       </div>
     );
@@ -183,12 +351,41 @@ function FigureMarker({
       type="button"
       onClick={onClick}
       aria-label={label}
-      style={style}
-      className="group absolute cursor-pointer rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:z-10 hover:scale-115 focus-visible:z-10 focus-visible:scale-115 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      aria-pressed={isActive}
+      style={{
+        left: `${x}%`,
+        top: `${y}%`,
+        width: `${2.35 * scale}%`,
+        height: `${6.2 * scale}%`,
+        minWidth: '44px',
+        minHeight: '44px',
+        transform: 'translate(-50%, -88%)',
+      }}
+      className={`group absolute flex cursor-pointer items-end justify-center rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:z-20 hover:scale-110 focus-visible:z-20 focus-visible:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+        exploreMode || isActive ? 'z-10' : ''
+      }`}
     >
-      {content}
-      {/* Clean default view: label appears only on hover or keyboard focus */}
-      <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/92 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+      {/* Subtle explore ring (only shown in Explore mode or when panel is active) */}
+      {(exploreMode || isActive) && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 rounded-full border-2 ${
+            isActive
+              ? 'border-emerald-300 bg-emerald-400/20 shadow-[0_0_16px_rgba(52,211,153,0.65)]'
+              : 'animate-pulse border-amber-300/90 bg-amber-300/12 shadow-[0_0_12px_rgba(252,211,77,0.45)]'
+          }`}
+        />
+      )}
+      <span className="pointer-events-none block h-full w-full" style={{ maxWidth: '100%' }}>
+        {content}
+      </span>
+      <span
+        className={`pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/92 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md transition-opacity duration-150 ${
+          exploreMode || isActive
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+        }`}
+      >
         {label}
       </span>
     </button>
@@ -203,11 +400,25 @@ export function StadiumScene({
   connectionState,
   retryCount,
   lastBallBadge,
+  panelOpen,
+  activeHotspot,
+  exploreMode,
+  onToggleExplore,
   onOpenHotspot,
   children,
 }: StadiumSceneProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const zoomRef = useRef(1.0);
+  const viewportRef = useRef(viewport);
+  const panelOpenRef = useRef(panelOpen);
+  const isDraggingRef = useRef(false);
+
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -216,17 +427,67 @@ export function StadiumScene({
     origY: number;
   }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0 });
 
-  function clampPan(nextX: number, nextY: number, currentZoom: number) {
-    const maxPanX = Math.max(0, ((currentZoom - 1) / 2) * 100 + 8);
-    const maxPanY = Math.max(0, ((currentZoom - 1) / 2) * 100 + 4);
-    return {
-      x: Math.min(maxPanX, Math.max(-maxPanX, nextX)),
-      y: Math.min(maxPanY, Math.max(-maxPanY, nextY)),
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    panelOpenRef.current = panelOpen;
+    if (panelOpen) {
+      dragRef.current.active = false;
+      isDraggingRef.current = false;
+    }
+  }, [panelOpen]);
+
+  // Measure actual stage viewport and re-clamp pan whenever window resizes or rotates.
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const next = { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
+      viewportRef.current = next;
+      setViewport(next);
+      setPan((p) => clampPanPx(p.x, p.y, zoomRef.current, next.width, next.height));
     };
-  }
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, []);
+
+  const applyZoom = useCallback((nextRaw: number) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(nextRaw.toFixed(2))));
+    zoomRef.current = clamped;
+    setZoom(clamped);
+    setPan((p) =>
+      clampPanPx(p.x, p.y, clamped, viewportRef.current.width, viewportRef.current.height),
+    );
+  }, []);
+
+  // Native non-passive wheel listener eliminates Edge's passive preventDefault warning
+  // and leaves scrolling inside open drawers/menus completely untouched.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (panelOpenRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"], [role="menu"], .panel-scroll')) return;
+      e.preventDefault();
+      applyZoom(zoomRef.current - e.deltaY * 0.0012);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [applyZoom]);
 
   function handlePointerDown(e: PointerEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).closest('button, select, input, a')) {
+    if (panelOpen) return;
+    if ((e.target as HTMLElement).closest('button, select, input, a, [role="dialog"], [role="menu"]')) {
       return;
     }
     dragRef.current = {
@@ -236,39 +497,39 @@ export function StadiumScene({
       origX: pan.x,
       origY: pan.y,
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    isDraggingRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without pointer capture support.
+    }
   }
 
   function handlePointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (!dragRef.current.active) return;
-    const dxPct = ((e.clientX - dragRef.current.startX) / window.innerWidth) * 100;
-    const dyPct = ((e.clientY - dragRef.current.startY) / window.innerHeight) * 100;
-    setPan(clampPan(dragRef.current.origX + dxPct, dragRef.current.origY + dyPct, zoom));
+    if (!dragRef.current.active || panelOpen) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    setPan(
+      clampPanPx(
+        dragRef.current.origX + dx,
+        dragRef.current.origY + dy,
+        zoomRef.current,
+        viewportRef.current.width,
+        viewportRef.current.height,
+      ),
+    );
   }
 
   function handlePointerUp(e: PointerEvent<HTMLDivElement>) {
     dragRef.current.active = false;
+    isDraggingRef.current = false;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
   }
 
-  function handleWheel(e: WheelEvent<HTMLDivElement>) {
-    e.preventDefault();
-    setZoom((prev) => {
-      const next = Math.min(2.2, Math.max(1, Number((prev - e.deltaY * 0.001).toFixed(2))));
-      setPan((p) => clampPan(p.x, p.y, next));
-      return next;
-    });
-  }
-
-  function adjustZoom(delta: number) {
-    setZoom((prev) => {
-      const next = Math.min(2.2, Math.max(1, Number((prev + delta).toFixed(2))));
-      setPan((p) => clampPan(p.x, p.y, next));
-      return next;
-    });
-  }
+  const canvasW = Math.max(viewport.width, viewport.height * ASPECT_RATIO);
+  const canvasH = Math.max(viewport.height, viewport.width / ASPECT_RATIO);
 
   const battingJersey = displayScore?.battingColor ?? '#0E7490';
   const fieldingJersey = displayScore?.fieldingColor ?? '#B91C1C';
@@ -293,31 +554,40 @@ export function StadiumScene({
             ? `RETRY ${retryCount}`
             : 'CONNECT';
 
+  const isChase =
+    displayScore !== null &&
+    displayScore.currentInnings === 2 &&
+    displayScore.targetRuns !== null;
+
   return (
     <div
-      className="relative flex h-[100dvh] w-screen select-none items-center justify-center overflow-hidden bg-sky-600"
+      ref={stageRef}
+      className={`relative flex h-[100dvh] w-full select-none items-center justify-center overflow-hidden bg-[#1e3521] ${
+        panelOpen ? 'touch-auto' : 'touch-none'
+      }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      onWheel={handleWheel}
       role="region"
       aria-label="Interactive Krikbuzz Live cricket stadium from spectator seat"
     >
-      {/* Pannable & zoomable fixed-aspect 16:9 canvas so every coordinate stays pixel-locked */}
+      {/* Pannable & zoomable fixed-aspect 16:9 canvas strictly clamped to viewport edges */}
       <div
-        className="relative flex h-full w-full cursor-grab items-center justify-center active:cursor-grabbing"
+        className={`relative flex h-full w-full items-center justify-center ${
+          panelOpen ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+        }`}
         style={{
-          transform: `translate(${pan.x}%, ${pan.y}%) scale(${zoom})`,
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           transformOrigin: 'center center',
-          transition: dragRef.current.active ? 'none' : 'transform 160ms ease-out',
+          transition: isDraggingRef.current ? 'none' : 'transform 160ms ease-out',
         }}
       >
         <div
-          className="relative aspect-[16/9] shrink-0"
+          className="relative shrink-0"
           style={{
-            width: 'max(100vw, 177.78dvh)',
-            height: 'max(100dvh, 56.25vw)',
+            width: `${canvasW}px`,
+            height: `${canvasH}px`,
           }}
         >
           <img
@@ -332,8 +602,13 @@ export function StadiumScene({
             <button
               type="button"
               onClick={() => onOpenHotspot('umpire')}
-              aria-label={`Live score ${displayScore.battingTeamName} ${displayScore.runs} for ${displayScore.wickets} in ${displayScore.overs} overs. Click for full scorecard.`}
-              className="absolute flex cursor-pointer flex-col justify-between overflow-hidden rounded-[2px] border border-slate-700/40 bg-slate-950/90 px-[0.6%] py-[0.35%] text-left text-white shadow-[inset_0_0_10px_rgba(0,0,0,0.9)] transition hover:border-amber-300/70 focus-visible:outline-2 focus-visible:outline-amber-300"
+              aria-pressed={activeHotspot === 'umpire'}
+              aria-label={`Live score ${displayScore.battingTeamName} versus ${displayScore.bowlingTeamName}, ${displayScore.runs} for ${displayScore.wickets} in ${displayScore.overs} overs. Click for full scorecard.`}
+              className={`absolute flex cursor-pointer flex-col justify-between overflow-hidden rounded-[2px] border bg-slate-950/94 px-[0.6%] py-[0.35%] text-left text-white shadow-[inset_0_0_12px_rgba(0,0,0,0.92)] transition focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                exploreMode || activeHotspot === 'umpire'
+                  ? 'border-amber-300 shadow-[0_0_16px_rgba(252,211,77,0.55)]'
+                  : 'border-slate-700/50 hover:border-amber-300/80'
+              }`}
               style={{
                 left: `${FIELD_ANCHORS.scoreboard.left}%`,
                 top: `${FIELD_ANCHORS.scoreboard.top}%`,
@@ -342,61 +617,81 @@ export function StadiumScene({
                 containerType: 'inline-size',
               }}
             >
+              {/* Row 1: Teams, innings, live status */}
               <div
                 className="flex w-full items-center justify-between font-bold uppercase tracking-wider text-emerald-300"
-                style={{ fontSize: 'clamp(6px, 7.2cqw, 14px)', lineHeight: 1.1 }}
+                style={{ fontSize: 'clamp(5px, 6.4cqw, 13px)', lineHeight: 1.05 }}
               >
                 <span className="truncate">
-                  {displayScore.battingTeamName} INN {displayScore.currentInnings}
+                  {displayScore.battingTeamName} v {displayScore.bowlingTeamName} · I{displayScore.currentInnings}
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-[3px] text-slate-100">
                   <span
                     className={`inline-block rounded-full ${statusColor}`}
-                    style={{ width: 'clamp(4px, 5cqw, 8px)', height: 'clamp(4px, 5cqw, 8px)' }}
+                    style={{ width: 'clamp(4px, 4.4cqw, 8px)', height: 'clamp(4px, 4.4cqw, 8px)' }}
                     aria-hidden="true"
                   />
                   {statusLabel}
                 </span>
               </div>
 
-              <div className="flex w-full items-baseline justify-between gap-1">
-                <span
-                  className="font-mono font-black tabular-nums tracking-tight text-amber-300"
-                  style={{ fontSize: 'clamp(11px, 21cqw, 40px)', lineHeight: 1 }}
-                >
-                  {displayScore.runs}/{displayScore.wickets}
-                </span>
-                <span
-                  className="font-mono font-bold tabular-nums text-slate-200"
-                  style={{ fontSize: 'clamp(7px, 11cqw, 20px)', lineHeight: 1 }}
-                >
-                  ({displayScore.overs})
-                </span>
-              </div>
-
-              <div
-                className="flex w-full items-center justify-between border-t border-slate-800 pt-[2px] font-mono text-slate-300"
-                style={{ fontSize: 'clamp(6px, 6.8cqw, 12px)', lineHeight: 1 }}
-              >
-                <span className="truncate">
-                  RR {displayScore.runRate.toFixed(2)}
-                  {displayScore.targetRuns !== null ? ` T:${displayScore.targetRuns}` : ''}
-                </span>
+              {/* Row 2: Main Score + Overs + Last Ball */}
+              <div className="flex w-full items-center justify-between gap-1">
+                <div className="flex items-baseline gap-[3px]">
+                  <span
+                    className="font-mono font-black tabular-nums tracking-tight text-amber-300"
+                    style={{ fontSize: 'clamp(10px, 19cqw, 36px)', lineHeight: 1 }}
+                  >
+                    {displayScore.runs}/{displayScore.wickets}
+                  </span>
+                  <span
+                    className="font-mono font-bold tabular-nums text-slate-200"
+                    style={{ fontSize: 'clamp(6px, 9.8cqw, 18px)', lineHeight: 1 }}
+                  >
+                    ({displayScore.overs})
+                  </span>
+                </div>
                 {lastBallBadge && (
-                  <span className="rounded-[2px] bg-emerald-600 px-[4px] py-[1px] font-bold text-white">
+                  <span
+                    className="shrink-0 rounded-[2px] bg-emerald-600 px-[4px] py-[1px] font-mono font-bold text-white"
+                    style={{ fontSize: 'clamp(5px, 6.5cqw, 12px)', lineHeight: 1.1 }}
+                  >
                     {lastBallBadge}
                   </span>
+                )}
+              </div>
+
+              {/* Row 3: CRR + 2nd-innings Target / Need / Balls / RRR */}
+              <div
+                className="flex w-full items-center justify-between border-t border-slate-800 pt-[2px] font-mono text-slate-200"
+                style={{ fontSize: 'clamp(4.8px, 5.8cqw, 11px)', lineHeight: 1.08 }}
+              >
+                <span className="truncate">CRR {displayScore.runRate.toFixed(2)}</span>
+                {isChase ? (
+                  <span className="truncate text-amber-200">
+                    T:{displayScore.targetRuns} N:{displayScore.runsRequired}/{displayScore.ballsRemaining}b
+                    {displayScore.requiredRunRate !== null
+                      ? ` RRR ${displayScore.requiredRunRate.toFixed(1)}`
+                      : ''}
+                  </span>
+                ) : (
+                  <span className="truncate text-slate-400">INN 1</span>
                 )}
               </div>
             </button>
           )}
 
-          {/* Subtle clickable Pavilion hotspot (left red-brick pavilion connected to ground) */}
+          {/* Subtle clickable Pavilion hotspot */}
           <button
             type="button"
             aria-label="Open Pavilion: Playing XI and player records"
+            aria-pressed={activeHotspot === 'pavilion'}
             onClick={() => onOpenHotspot('pavilion')}
-            className="group absolute cursor-pointer rounded-xl border border-transparent bg-transparent transition-colors hover:border-white/75 hover:bg-white/10 focus-visible:border-white focus-visible:bg-white/15"
+            className={`group absolute cursor-pointer rounded-xl border transition-colors focus-visible:border-white focus-visible:bg-white/15 ${
+              exploreMode || activeHotspot === 'pavilion'
+                ? 'border-2 border-dashed border-amber-300 bg-amber-300/12'
+                : 'border-transparent bg-transparent hover:border-white/75 hover:bg-white/10'
+            }`}
             style={{
               left: `${FIELD_ANCHORS.pavilion.left}%`,
               top: `${FIELD_ANCHORS.pavilion.top}%`,
@@ -404,17 +699,28 @@ export function StadiumScene({
               height: `${FIELD_ANCHORS.pavilion.height}%`,
             }}
           >
-            <span className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+            <span
+              className={`pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/92 px-2.5 py-1 text-[11px] font-semibold text-white shadow-md transition-opacity ${
+                exploreMode || activeHotspot === 'pavilion'
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+              }`}
+            >
               Pavilion · Playing XI
             </span>
           </button>
 
-          {/* Subtle clickable Commentary Box hotspot (upper-right glass box) */}
+          {/* Subtle clickable Commentary Box hotspot */}
           <button
             type="button"
             aria-label="Open Commentary Box: Ball-by-ball feed"
+            aria-pressed={activeHotspot === 'commentary'}
             onClick={() => onOpenHotspot('commentary')}
-            className="group absolute cursor-pointer rounded-lg border border-transparent bg-transparent transition-colors hover:border-white/75 hover:bg-white/10 focus-visible:border-white focus-visible:bg-white/15"
+            className={`group absolute cursor-pointer rounded-lg border transition-colors focus-visible:border-white focus-visible:bg-white/15 ${
+              exploreMode || activeHotspot === 'commentary'
+                ? 'border-2 border-dashed border-amber-300 bg-amber-300/12'
+                : 'border-transparent bg-transparent hover:border-white/75 hover:bg-white/10'
+            }`}
             style={{
               left: `${FIELD_ANCHORS.commentary.left}%`,
               top: `${FIELD_ANCHORS.commentary.top}%`,
@@ -422,7 +728,13 @@ export function StadiumScene({
               height: `${FIELD_ANCHORS.commentary.height}%`,
             }}
           >
-            <span className="pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+            <span
+              className={`pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/92 px-2.5 py-1 text-[11px] font-semibold text-white shadow-md transition-opacity ${
+                exploreMode || activeHotspot === 'commentary'
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+              }`}
+            >
               Commentary Box
             </span>
           </button>
@@ -434,7 +746,7 @@ export function StadiumScene({
               x={f.x}
               y={f.y}
               jerseyColor={fieldingJersey}
-              scale={f.y < 59 ? 0.62 : f.y < 66 ? 0.72 : f.y < 76 ? 0.85 : 0.98}
+              scale={f.y < 59 ? 0.64 : f.y < 66 ? 0.74 : f.y < 76 ? 0.87 : 1.0}
               label={f.role}
             />
           ))}
@@ -446,7 +758,8 @@ export function StadiumScene({
             jerseyColor={fieldingJersey}
             helmetColor="#334155"
             crouched
-            scale={0.66}
+            keeper
+            scale={0.7}
             label="Wicketkeeper"
           />
 
@@ -457,8 +770,11 @@ export function StadiumScene({
             jerseyColor={battingJersey}
             helmetColor="#f8fafc"
             bat
-            scale={0.78}
+            isBatting
+            scale={0.82}
             label="Striker · Batting Stats"
+            exploreMode={exploreMode}
+            isActive={activeHotspot === 'striker'}
             onClick={() => onOpenHotspot('striker')}
           />
 
@@ -469,8 +785,11 @@ export function StadiumScene({
             jerseyColor="#0284c7"
             pantsColor="#1e293b"
             helmetColor="#f8fafc"
-            scale={0.74}
+            isUmpire
+            scale={0.78}
             label="Umpire · Scorecard"
+            exploreMode={exploreMode}
+            isActive={activeHotspot === 'umpire'}
             onClick={() => onOpenHotspot('umpire')}
           />
 
@@ -481,7 +800,8 @@ export function StadiumScene({
             jerseyColor={battingJersey}
             helmetColor="#f8fafc"
             bat
-            scale={0.96}
+            isBatting
+            scale={0.98}
             label="Non-striker"
           />
 
@@ -492,8 +812,11 @@ export function StadiumScene({
             jerseyColor="#0284c7"
             pantsColor="#1e293b"
             helmetColor="#f8fafc"
-            scale={1.0}
-            label="Umpire · Full Scorecard"
+            isUmpire
+            scale={1.02}
+            label="Umpire · Scorecard"
+            exploreMode={exploreMode}
+            isActive={activeHotspot === 'umpire'}
             onClick={() => onOpenHotspot('umpire')}
           />
 
@@ -502,8 +825,10 @@ export function StadiumScene({
             x={FIELD_ANCHORS.bowler.x}
             y={FIELD_ANCHORS.bowler.y}
             jerseyColor={fieldingJersey}
-            scale={1.08}
+            scale={1.1}
             label="Bowler · Bowling Stats"
+            exploreMode={exploreMode}
+            isActive={activeHotspot === 'bowler'}
             onClick={() => onOpenHotspot('bowler')}
           />
         </div>
@@ -511,7 +836,7 @@ export function StadiumScene({
 
       {/* Discreet corner brand & optional match selector */}
       <div className="fixed left-3 top-3 z-20 flex items-center gap-2">
-        <span className="rounded-full border border-white/25 bg-slate-950/65 px-3 py-1.5 text-xs font-bold tracking-tight text-white shadow backdrop-blur-md">
+        <span className="inline-flex min-h-11 items-center rounded-full border border-white/25 bg-slate-950/68 px-3.5 text-xs font-bold tracking-tight text-white shadow backdrop-blur-md">
           Krikbuzz Live
         </span>
         {match && matches.length > 1 && (
@@ -519,7 +844,7 @@ export function StadiumScene({
             aria-label="Select match"
             value={match.id}
             onChange={(e) => onSelectMatch(e.target.value)}
-            className="min-h-8 rounded-full border border-white/25 bg-slate-950/65 px-2.5 text-[11px] font-medium text-white backdrop-blur-md"
+            className="min-h-11 rounded-full border border-white/25 bg-slate-950/68 px-3 text-xs font-medium text-white backdrop-blur-md"
           >
             {matches.map((m) => (
               <option key={m.id} value={m.id} className="bg-slate-900">
@@ -530,56 +855,97 @@ export function StadiumScene({
         )}
       </div>
 
-      {/* Compact mobile score pill (visible only on small screens where the far LED board is tiny) */}
+      {/* Top-right controls: Explore toggle + compact zoom buttons (44x44 touch targets) */}
+      <div className="fixed right-3 top-3 z-20 flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-pressed={exploreMode}
+          aria-label={exploreMode ? 'Turn off Explore mode' : 'Turn on Explore mode to highlight clickable stadium elements'}
+          onClick={onToggleExplore}
+          className={`min-h-11 rounded-full border px-3 text-xs font-semibold backdrop-blur-md transition ${
+            exploreMode
+              ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
+              : 'border-white/25 bg-slate-950/68 text-white hover:bg-slate-900/90'
+          }`}
+        >
+          {exploreMode ? 'Explore On' : 'Explore'}
+        </button>
+        <div className="hidden items-center gap-1 sm:flex">
+          <button
+            type="button"
+            aria-label="Zoom out stadium"
+            onClick={() => applyZoom(zoom - 0.2)}
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-slate-950/68 text-base font-bold text-white backdrop-blur-md hover:bg-slate-900/90"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label="Reset stadium view"
+            onClick={() => {
+              zoomRef.current = 1.0;
+              setZoom(1.0);
+              setPan({ x: 0, y: 0 });
+            }}
+            className="min-h-11 rounded-full border border-white/25 bg-slate-950/68 px-3 text-xs font-semibold text-white backdrop-blur-md hover:bg-slate-900/90"
+          >
+            Reset
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in stadium"
+            onClick={() => applyZoom(zoom + 0.2)}
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-slate-950/68 text-base font-bold text-white backdrop-blur-md hover:bg-slate-900/90"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      {/* Readable mobile portrait scoreboard card (does not cover the pitch center) */}
       {match && displayScore && (
         <button
           type="button"
           onClick={() => onOpenHotspot('umpire')}
-          className="fixed left-1/2 top-14 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/20 bg-slate-950/82 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md sm:hidden"
+          aria-label="Open full scorecard"
+          className="fixed left-3 right-3 top-16 z-20 flex flex-col gap-1 rounded-2xl border border-white/20 bg-slate-950/84 px-3.5 py-2 text-left text-white shadow-xl backdrop-blur-md sm:hidden"
         >
-          <span className={`h-2 w-2 rounded-full ${statusColor}`} aria-hidden="true" />
-          <span className="text-emerald-300">{displayScore.battingTeamName}</span>
-          <span className="font-mono tabular-nums text-amber-300">
-            {displayScore.runs}/{displayScore.wickets} ({displayScore.overs})
-          </span>
-          {lastBallBadge && (
-            <span className="rounded bg-emerald-600 px-1.5 py-0.5 font-mono text-[10px]">
-              {lastBallBadge}
+          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+            <span className="truncate text-emerald-300">
+              {displayScore.battingTeamName} vs {displayScore.bowlingTeamName} · Inn {displayScore.currentInnings}
             </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-slate-200">
+              <span className={`h-2 w-2 rounded-full ${statusColor}`} aria-hidden="true" />
+              {statusLabel}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="font-mono text-2xl font-black leading-none tabular-nums text-amber-300">
+              {displayScore.runs}/{displayScore.wickets}{' '}
+              <span className="text-sm font-semibold text-slate-200">({displayScore.overs})</span>
+            </p>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs text-slate-300">
+                CRR {displayScore.runRate.toFixed(2)}
+              </span>
+              {lastBallBadge && (
+                <span className="rounded-md bg-emerald-600 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                  {lastBallBadge}
+                </span>
+              )}
+            </div>
+          </div>
+          {isChase && (
+            <p className="border-t border-slate-800/90 pt-1 font-mono text-[11px] text-amber-200">
+              Target {displayScore.targetRuns} · Need {displayScore.runsRequired} off{' '}
+              {displayScore.ballsRemaining}b
+              {displayScore.requiredRunRate !== null
+                ? ` · RRR ${displayScore.requiredRunRate.toFixed(2)}`
+                : ''}
+            </p>
           )}
         </button>
       )}
-
-      {/* Zoom controls (top-right corner) */}
-      <div className="fixed right-3 top-3 z-20 flex items-center gap-1.5">
-        <button
-          type="button"
-          aria-label="Zoom out stadium"
-          onClick={() => adjustZoom(-0.2)}
-          className="h-9 w-9 rounded-full border border-white/25 bg-slate-950/65 text-sm font-bold text-white backdrop-blur-md hover:bg-slate-900/90"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          aria-label="Reset stadium view"
-          onClick={() => {
-            setZoom(1.0);
-            setPan({ x: 0, y: 0 });
-          }}
-          className="h-9 rounded-full border border-white/25 bg-slate-950/65 px-2.5 text-[11px] font-semibold text-white backdrop-blur-md hover:bg-slate-900/90"
-        >
-          Reset
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in stadium"
-          onClick={() => adjustZoom(0.2)}
-          className="h-9 w-9 rounded-full border border-white/25 bg-slate-950/65 text-sm font-bold text-white backdrop-blur-md hover:bg-slate-900/90"
-        >
-          +
-        </button>
-      </div>
 
       {children}
     </div>

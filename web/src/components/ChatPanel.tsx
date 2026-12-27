@@ -6,26 +6,35 @@ interface ChatPanelProps {
   matchId: string;
   messages: ChatMessageDto[];
   token: string | null;
+  draft: string;
+  onDraftChange: (next: string) => void;
+  onRequestLogin: () => void;
 }
 
-export function ChatPanel({ matchId, messages, token }: ChatPanelProps) {
-  const [text, setText] = useState('');
+export function ChatPanel({
+  matchId,
+  messages,
+  token,
+  draft,
+  onDraftChange,
+  onRequestLogin,
+}: ChatPanelProps) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const trimmed = text.trim();
-    if (!trimmed) return;
     if (!token) {
-      setError('Please log in to send chat messages.');
+      onRequestLogin();
       return;
     }
+    const trimmed = draft.trim();
+    if (!trimmed) return;
     setSending(true);
     setError(null);
     try {
       await api.postChat(matchId, trimmed, token);
-      setText('');
+      onDraftChange('');
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 422) {
@@ -52,7 +61,7 @@ export function ChatPanel({ matchId, messages, token }: ChatPanelProps) {
         <span className="text-xs text-slate-400">Moderated · 5 msgs / 10s</span>
       </div>
 
-      <div className="mb-3 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950/70 p-3">
+      <div className="panel-scroll mb-3 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950/70 p-3">
         {messages.length === 0 ? (
           <p className="py-4 text-center text-sm text-slate-400">
             No live chat messages yet. Say hello to the stands!
@@ -81,19 +90,29 @@ export function ChatPanel({ matchId, messages, token }: ChatPanelProps) {
             id="chat-input"
             type="text"
             maxLength={500}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={token ? 'Cheer for your team...' : 'Log in to join chat'}
-            disabled={!token || sending}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            placeholder={token ? 'Cheer for your team...' : 'Write a message, then log in to send'}
+            disabled={sending}
             className="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 disabled:opacity-60"
           />
-          <button
-            type="submit"
-            disabled={!token || sending || !text.trim()}
-            className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-          >
-            {sending ? '...' : 'Send'}
-          </button>
+          {token ? (
+            <button
+              type="submit"
+              disabled={sending || !draft.trim()}
+              className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {sending ? '...' : 'Send'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRequestLogin}
+              className="min-h-11 shrink-0 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500"
+            >
+              Log in
+            </button>
+          )}
         </div>
         {error && (
           <p role="alert" className="rounded-xl border border-rose-800 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">

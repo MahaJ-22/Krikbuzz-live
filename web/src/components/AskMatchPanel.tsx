@@ -4,6 +4,9 @@ import { api, ApiError } from '../api';
 interface AskMatchPanelProps {
   matchId: string;
   token: string | null;
+  draft: string;
+  onDraftChange: (next: string) => void;
+  onRequestLogin: () => void;
 }
 
 const SAMPLE_QUESTIONS = [
@@ -13,8 +16,13 @@ const SAMPLE_QUESTIONS = [
   'How many extras have been bowled?',
 ];
 
-export function AskMatchPanel({ matchId, token }: AskMatchPanelProps) {
-  const [question, setQuestion] = useState('');
+export function AskMatchPanel({
+  matchId,
+  token,
+  draft,
+  onDraftChange,
+  onRequestLogin,
+}: AskMatchPanelProps) {
   const [answer, setAnswer] = useState<string | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -24,7 +32,8 @@ export function AskMatchPanel({ matchId, token }: AskMatchPanelProps) {
     const trimmed = qText.trim();
     if (!trimmed) return;
     if (!token) {
-      setError('Please log in to use Ask the Match.');
+      onDraftChange(trimmed);
+      onRequestLogin();
       return;
     }
     setLoading(true);
@@ -43,7 +52,11 @@ export function AskMatchPanel({ matchId, token }: AskMatchPanelProps) {
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    void submitQuestion(question);
+    if (!token) {
+      onRequestLogin();
+      return;
+    }
+    void submitQuestion(draft);
   }
 
   return (
@@ -60,12 +73,16 @@ export function AskMatchPanel({ matchId, token }: AskMatchPanelProps) {
           <button
             key={sample}
             type="button"
-            disabled={!token || loading}
+            disabled={loading}
             onClick={() => {
-              setQuestion(sample);
+              onDraftChange(sample);
+              if (!token) {
+                onRequestLogin();
+                return;
+              }
               void submitQuestion(sample);
             }}
-            className="min-h-10 rounded-full border border-slate-700 bg-slate-950 px-3 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            className="min-h-11 rounded-full border border-slate-700 bg-slate-950 px-3 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"
           >
             {sample}
           </button>
@@ -80,19 +97,29 @@ export function AskMatchPanel({ matchId, token }: AskMatchPanelProps) {
           id="ask-input"
           type="text"
           maxLength={300}
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder={token ? 'Ask about score, batters, bowlers...' : 'Log in to ask'}
-          disabled={!token || loading}
+          value={draft}
+          onChange={(e) => onDraftChange(e.target.value)}
+          placeholder={token ? 'Ask about score, batters, bowlers...' : 'Type question, then log in to ask'}
+          disabled={loading}
           className="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 disabled:opacity-60"
         />
-        <button
-          type="submit"
-          disabled={!token || loading || !question.trim()}
-          className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-        >
-          {loading ? '...' : 'Ask'}
-        </button>
+        {token ? (
+          <button
+            type="submit"
+            disabled={loading || !draft.trim()}
+            className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            {loading ? '...' : 'Ask'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onRequestLogin}
+            className="min-h-11 shrink-0 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500"
+          >
+            Log in
+          </button>
+        )}
       </form>
 
       {error && (
