@@ -295,6 +295,7 @@ export function App() {
       exploreMode={exploreMode}
       onToggleExplore={() => setExploreMode((prev) => !prev)}
       onOpenHotspot={openHotspot}
+      onBackgroundClick={closeDrawer}
     >
       {/* Subtle error / loading status pill without blocking the pitch */}
       {(matchesLoading || matchesError || stream.streamError) && (
@@ -411,10 +412,10 @@ export function App() {
         </div>
       )}
 
-      {/* Slide-over panel drawer (desktop right-side drawer / mobile swipe-down bottom sheet) */}
+      {/* Slide-over panel drawer (desktop right-side drawer allows 1-click hotspot switching / mobile swipe-down bottom sheet) */}
       {activeDrawer && selectedMatch && displayScore && (
         <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/38 p-0 backdrop-blur-[1px] sm:items-center sm:justify-end sm:p-4"
+          className="fixed inset-0 z-40 flex items-end justify-center bg-black/38 p-0 backdrop-blur-[1px] sm:pointer-events-none sm:items-center sm:justify-end sm:bg-transparent sm:p-4 sm:backdrop-blur-none"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeDrawer();
           }}
@@ -428,7 +429,7 @@ export function App() {
                 ? { transform: `translateY(${sheetDragY}px)`, transition: 'none' }
                 : undefined
             }
-            className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-700/80 bg-slate-950/96 shadow-2xl transition-transform duration-150 sm:max-h-[92dvh] sm:w-[420px] sm:rounded-3xl"
+            className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-700/80 bg-slate-950/96 shadow-2xl transition-transform duration-150 sm:pointer-events-auto sm:max-h-[92dvh] sm:w-[420px] sm:rounded-3xl"
           >
             {/* Mobile swipe-down handle */}
             <div

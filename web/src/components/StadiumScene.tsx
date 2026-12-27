@@ -52,6 +52,7 @@ interface StadiumSceneProps {
   exploreMode: boolean;
   onToggleExplore: () => void;
   onOpenHotspot: (hotspot: StadiumHotspot) => void;
+  onBackgroundClick?: () => void;
   children?: ReactNode;
 }
 
@@ -74,13 +75,13 @@ export const FIELD_ANCHORS = {
   pavilion: { left: 0.4, top: 28.5, width: 22.8, height: 29.0 },
   commentary: { left: 79.4, top: 22.8, width: 15.6, height: 8.6 },
   // 2 Batters
-  striker: { x: 48.7, y: 62.1 },
-  nonStriker: { x: 53.5, y: 76.6 },
+  striker: { x: 48.9, y: 61.8 },
+  nonStriker: { x: 53.6, y: 78.4 },
   // Bowler & Wicketkeeper (2 of 11 fielders)
-  bowler: { x: 47.0, y: 84.8 },
+  bowler: { x: 47.0, y: 85.2 },
   wicketkeeper: { x: 50.0, y: 58.2 },
   // 2 On-field Umpires
-  umpireBowlerEnd: { x: 50.2, y: 82.6 },
+  umpireBowlerEnd: { x: 50.2, y: 83.2 },
   umpireSquareLeg: { x: 61.6, y: 61.5 }, // leg side (viewer's RIGHT for RHB)
   // 9 Remaining Fielders (total fielders = 11)
   fielders: [
@@ -133,6 +134,7 @@ function FigureMarker({
   label,
   exploreMode = false,
   isActive = false,
+  labelPosition = 'top',
   onClick,
 }: {
   x: number;
@@ -150,6 +152,7 @@ function FigureMarker({
   label?: string;
   exploreMode?: boolean;
   isActive?: boolean;
+  labelPosition?: 'top' | 'bottom' | 'left' | 'right';
   onClick?: () => void;
 }) {
   const interactive = Boolean(onClick);
@@ -329,12 +332,14 @@ function FigureMarker({
     </svg>
   );
 
-  // Increased ~25% over original (1.85x4.95 -> 2.35x6.2) for better realism & readability.
+  // True perspective size relative to the 16:9 canvas.
+  const figureW = 2.35 * scale;
+  const figureH = 6.2 * scale;
   const figureStyle = {
     left: `${x}%`,
     top: `${y}%`,
-    width: `${2.35 * scale}%`,
-    height: `${6.2 * scale}%`,
+    width: `${figureW}%`,
+    height: `${figureH}%`,
     transform: 'translate(-50%, -90%)',
   };
 
@@ -346,6 +351,13 @@ function FigureMarker({
     );
   }
 
+  // Keep the visible figure locked to exact perspective size while giving the
+  // invisible button hit-target at least 44x44 CSS px for touch accessibility.
+  const hitW = Math.max(figureW, 3.6);
+  const hitH = Math.max(figureH, 6.4);
+  const innerWPct = (figureW / hitW) * 100;
+  const innerHPct = (figureH / hitH) * 100;
+
   return (
     <button
       type="button"
@@ -355,8 +367,8 @@ function FigureMarker({
       style={{
         left: `${x}%`,
         top: `${y}%`,
-        width: `${2.35 * scale}%`,
-        height: `${6.2 * scale}%`,
+        width: `${hitW}%`,
+        height: `${hitH}%`,
         minWidth: '44px',
         minHeight: '44px',
         transform: 'translate(-50%, -88%)',
@@ -376,11 +388,26 @@ function FigureMarker({
           }`}
         />
       )}
-      <span className="pointer-events-none block h-full w-full" style={{ maxWidth: '100%' }}>
+      <span
+        className="pointer-events-none block"
+        style={{
+          width: `${innerWPct}%`,
+          height: `${innerHPct}%`,
+          maxWidth: `${2.35 * scale * 16}px`,
+        }}
+      >
         {content}
       </span>
       <span
-        className={`pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-950/92 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md transition-opacity duration-150 ${
+        className={`pointer-events-none absolute whitespace-nowrap rounded-md bg-slate-950/92 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md transition-opacity duration-150 ${
+          labelPosition === 'bottom'
+            ? '-bottom-6 left-1/2 -translate-x-1/2'
+            : labelPosition === 'left'
+              ? 'right-full top-1/2 mr-1.5 -translate-y-1/2'
+              : labelPosition === 'right'
+                ? 'left-full top-1/2 ml-1.5 -translate-y-1/2'
+                : '-top-7 left-1/2 -translate-x-1/2'
+        } ${
           exploreMode || isActive
             ? 'opacity-100'
             : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
@@ -405,6 +432,7 @@ export function StadiumScene({
   exploreMode,
   onToggleExplore,
   onOpenHotspot,
+  onBackgroundClick,
   children,
 }: StadiumSceneProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -486,8 +514,12 @@ export function StadiumScene({
   }, [applyZoom]);
 
   function handlePointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (panelOpen) return;
-    if ((e.target as HTMLElement).closest('button, select, input, a, [role="dialog"], [role="menu"]')) {
+    const target = e.target as HTMLElement;
+    if (target.closest('button, select, input, a, [role="dialog"], [role="menu"], nav')) {
+      return;
+    }
+    if (panelOpen) {
+      onBackgroundClick?.();
       return;
     }
     dragRef.current = {
@@ -782,9 +814,9 @@ export function StadiumScene({
           <FigureMarker
             x={FIELD_ANCHORS.umpireSquareLeg.x}
             y={FIELD_ANCHORS.umpireSquareLeg.y}
-            jerseyColor="#0284c7"
+            jerseyColor="#e2e8f0"
             pantsColor="#1e293b"
-            helmetColor="#f8fafc"
+            helmetColor="#d6a57c"
             isUmpire
             scale={0.78}
             label="Umpire · Scorecard"
@@ -809,12 +841,13 @@ export function StadiumScene({
           <FigureMarker
             x={FIELD_ANCHORS.umpireBowlerEnd.x}
             y={FIELD_ANCHORS.umpireBowlerEnd.y}
-            jerseyColor="#0284c7"
+            jerseyColor="#e2e8f0"
             pantsColor="#1e293b"
-            helmetColor="#f8fafc"
+            helmetColor="#d6a57c"
             isUmpire
             scale={1.02}
             label="Umpire · Scorecard"
+            labelPosition="right"
             exploreMode={exploreMode}
             isActive={activeHotspot === 'umpire'}
             onClick={() => onOpenHotspot('umpire')}
@@ -827,6 +860,7 @@ export function StadiumScene({
             jerseyColor={fieldingJersey}
             scale={1.1}
             label="Bowler · Bowling Stats"
+            labelPosition="left"
             exploreMode={exploreMode}
             isActive={activeHotspot === 'bowler'}
             onClick={() => onOpenHotspot('bowler')}
